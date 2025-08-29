@@ -19,6 +19,8 @@ import { isQuote, isRenote } from '@/misc/is-renote.js';
 import { CacheService } from '@/core/CacheService.js';
 import { isReply } from '@/misc/is-reply.js';
 import { isInstanceMuted } from '@/misc/is-instance-muted.js';
+import { NoteVisibilityService, PopulatedNote } from '@/core/NoteVisibilityService.js';
+import { FederatedInstanceService } from '@/core/FederatedInstanceService.js';
 
 type TimelineOptions = {
 	untilId: string | null,
@@ -29,7 +31,6 @@ type TimelineOptions = {
 	useDbFallback: boolean,
 	redisTimelines: FanoutTimelineName[],
 	noteFilter?: (note: MiNote) => boolean,
-	alwaysIncludeMyNotes?: boolean;
 	ignoreAuthorFromBlock?: boolean;
 	ignoreAuthorFromMute?: boolean;
 	ignoreAuthorFromInstanceBlock?: boolean;
@@ -37,7 +38,9 @@ type TimelineOptions = {
 	excludeReplies?: boolean;
 	excludeBots?: boolean;
 	excludePureRenotes: boolean;
+	includeMutedNotes?: boolean;
 	ignoreAuthorFromUserSuspension?: boolean;
+	ignoreAuthorFromUserSilence?: boolean;
 	dbFallback: (untilId: string | null, sinceId: string | null, limit: number) => Promise<MiNote[]>,
 };
 
@@ -54,6 +57,8 @@ export class FanoutTimelineEndpointService {
 		private cacheService: CacheService,
 		private fanoutTimelineService: FanoutTimelineService,
 		private utilityService: UtilityService,
+		private readonly noteVisibilityService: NoteVisibilityService,
+		private readonly federatedInstanceService: FederatedInstanceService,
 	) {
 	}
 
@@ -82,12 +87,6 @@ export class FanoutTimelineEndpointService {
 		if (!shouldFallbackToDb) {
 			let filter = ps.noteFilter ?? (_note => true);
 
-			if (ps.alwaysIncludeMyNotes && ps.me) {
-				const me = ps.me;
-				const parentFilter = filter;
-				filter = (note) => note.userId === me.id || parentFilter(note);
-			}
-
 			if (ps.excludeNoFiles) {
 				const parentFilter = filter;
 				filter = (note) => note.fileIds.length !== 0 && parentFilter(note);
@@ -95,7 +94,10 @@ export class FanoutTimelineEndpointService {
 
 			if (ps.excludeReplies) {
 				const parentFilter = filter;
-				filter = (note) => !isReply(note, ps.me?.id) && parentFilter(note);
+				filter = (note) => {
+					if (note.userId !== ps.me?.id && isReply(note, ps.me?.id)) return false;
+					return parentFilter(note);
+				};
 			}
 
 			if (ps.excludeBots) {
@@ -108,26 +110,14 @@ export class FanoutTimelineEndpointService {
 				filter = (note) => (!isRenote(note) || isQuote(note)) && parentFilter(note);
 			}
 
-			if (ps.me) {
-				const me = ps.me;
-				const [
-					userIdsWhoMeMuting,
-					userIdsWhoMeMutingRenotes,
-					userIdsWhoBlockingMe,
-					userMutedInstances,
-				] = await Promise.all([
-					this.cacheService.userMutingsCache.fetch(ps.me.id),
-					this.cacheService.renoteMutingsCache.fetch(ps.me.id),
-					this.cacheService.userBlockedCache.fetch(ps.me.id),
-					this.cacheService.userProfileCache.fetch(me.id).then(p => new Set(p.mutedInstances)),
-				]);
+			{
+				const me = ps.me ? await this.cacheService.findUserById(ps.me.id) : null;
+				const data = await this.noteVisibilityService.populateData(me);
 
 				const parentFilter = filter;
 				filter = (note) => {
-					if (isUserRelated(note, userIdsWhoBlockingMe, ps.ignoreAuthorFromBlock)) return false;
-					if (isUserRelated(note, userIdsWhoMeMuting, ps.ignoreAuthorFromMute)) return false;
-					if (!ps.ignoreAuthorFromMute && isRenote(note) && !isQuote(note) && userIdsWhoMeMutingRenotes.has(note.userId)) return false;
-					if (isInstanceMuted(note, userMutedInstances)) return false;
+					const { accessible, silence } = this.noteVisibilityService.checkNoteVisibility(note as PopulatedNote, me, { data, filters: { includeSilencedAuthor: ps.ignoreAuthorFromUserSilence } });
+					if (!accessible || silence) return false;
 
 					return parentFilter(note);
 				};
@@ -137,10 +127,10 @@ export class FanoutTimelineEndpointService {
 				const parentFilter = filter;
 				filter = (note) => {
 					if (!ps.ignoreAuthorFromInstanceBlock) {
-						if (note.userInstance?.isBlocked) return false;
+						if (note.user?.instance?.isBlocked) return false;
 					}
-					if (note.userId !== note.renoteUserId && note.renoteUserInstance?.isBlocked) return false;
-					if (note.userId !== note.replyUserId && note.replyUserInstance?.isBlocked) return false;
+					if (note.userId !== note.renoteUserId && note.renote?.user?.instance?.isBlocked) return false;
+					if (note.userId !== note.replyUserId && note.reply?.user?.instance?.isBlocked) return false;
 
 					return parentFilter(note);
 				};
@@ -149,15 +139,11 @@ export class FanoutTimelineEndpointService {
 			{
 				const parentFilter = filter;
 				filter = (note) => {
-					const noteJoined = note as MiNote & {
-						renoteUser: MiUser | null;
-						replyUser: MiUser | null;
-					};
 					if (!ps.ignoreAuthorFromUserSuspension) {
-						if (note.user!.isSuspended) return false;
+						if (note.user?.isSuspended) return false;
 					}
-					if (note.userId !== note.renoteUserId && noteJoined.renoteUser?.isSuspended) return false;
-					if (note.userId !== note.replyUserId && noteJoined.replyUser?.isSuspended) return false;
+					if (note.userId !== note.renoteUserId && note.renote?.user?.isSuspended) return false;
+					if (note.userId !== note.replyUserId && note.reply?.user?.isSuspended) return false;
 
 					return parentFilter(note);
 				};
@@ -207,20 +193,88 @@ export class FanoutTimelineEndpointService {
 	private async getAndFilterFromDb(noteIds: string[], noteFilter: (note: MiNote) => boolean, idCompare: (a: string, b: string) => number): Promise<MiNote[]> {
 		const query = this.notesRepository.createQueryBuilder('note')
 			.where('note.id IN (:...noteIds)', { noteIds: noteIds })
-			.innerJoinAndSelect('note.user', 'user')
 			.leftJoinAndSelect('note.reply', 'reply')
 			.leftJoinAndSelect('note.renote', 'renote')
-			.leftJoinAndSelect('reply.user', 'replyUser')
-			.leftJoinAndSelect('renote.user', 'renoteUser')
 			.leftJoinAndSelect('note.channel', 'channel')
-			.leftJoinAndSelect('note.userInstance', 'userInstance')
-			.leftJoinAndSelect('note.replyUserInstance', 'replyUserInstance')
-			.leftJoinAndSelect('note.renoteUserInstance', 'renoteUserInstance');
 
-		const notes = (await query.getMany()).filter(noteFilter);
+			// Needed for populated note
+			.leftJoinAndSelect('renote.renote', 'renoteRenote')
+			.leftJoinAndSelect('renote.reply', 'renoteReply')
+		;
 
-		notes.sort((a, b) => idCompare(a.id, b.id));
+		const notes = await query.getMany();
 
-		return notes;
+		// Manually populate user/instance since it's cacheable and avoids many joins.
+		// These fields *must* be populated or NoteVisibilityService won't work right!
+		await this.populateUsers(notes);
+
+		return notes
+			.filter(noteFilter)
+			.sort((a, b) => idCompare(a.id, b.id));
+	}
+
+	private async populateUsers(notes: MiNote[]): Promise<void> {
+		// Enumerate users and instances
+		const usersToFetch = new Set<string>();
+		const instancesToFetch = new Set<string>();
+		for (const note of notes) {
+			usersToFetch.add(note.userId);
+			if (note.userHost) {
+				instancesToFetch.add(note.userHost);
+			}
+			if (note.reply) {
+				usersToFetch.add(note.reply.userId);
+				if (note.reply.userHost) {
+					instancesToFetch.add(note.reply.userHost);
+				}
+			}
+			if (note.renote) {
+				usersToFetch.add(note.renote.userId);
+				if (note.renote.userHost) {
+					instancesToFetch.add(note.renote.userHost);
+				}
+				if (note.renote.reply) {
+					usersToFetch.add(note.renote.reply.userId);
+					if (note.renote.reply.userHost) {
+						instancesToFetch.add(note.renote.reply.userHost);
+					}
+				}
+				if (note.renote.renote) {
+					usersToFetch.add(note.renote.renote.userId);
+					if (note.renote.renote.userHost) {
+						instancesToFetch.add(note.renote.renote.userHost);
+					}
+				}
+			}
+		}
+
+		// Fetch everything and populate users
+		const [users, instances] = await Promise.all([
+			this.cacheService.getUsers(usersToFetch),
+			this.federatedInstanceService.federatedInstanceCache.fetchMany(instancesToFetch).then(i => new Map(i)),
+		]);
+		for (const [id, user] of Array.from(users)) {
+			users.set(id, {
+				...user,
+				instance: (user.host && instances.get(user.host)) || null,
+			});
+		}
+
+		// Assign users back to notes
+		for (const note of notes) {
+			note.user = users.get(note.userId) ?? null;
+			if (note.reply) {
+				note.reply.user = users.get(note.reply.userId) ?? null;
+			}
+			if (note.renote) {
+				note.renote.user = users.get(note.renote.userId) ?? null;
+				if (note.renote.reply) {
+					note.renote.reply.user = users.get(note.renote.reply.userId) ?? null;
+				}
+				if (note.renote.renote) {
+					note.renote.renote.user = users.get(note.renote.renote.userId) ?? null;
+				}
+			}
+		}
 	}
 }
