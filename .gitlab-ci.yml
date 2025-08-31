@@ -109,7 +109,7 @@ build_image:
   script:
     - >-
       buildah build \
-        --arach ${ARCH} \
+        --arch ${ARCH} \
         -t "${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}:${ARCH}" \
         "${CI_PROJECT_DIR}"
     - buildah push "${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}:${ARCH}"
