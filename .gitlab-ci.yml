@@ -109,35 +109,35 @@ build_image:
   script:
     - >-
       buildah build \
-        --tag "${CI_REGISTRY_IMAGE}:${REGISTRY_PUSH_VERSION}-${ARCH}" \
+        --platform "linux/${ARCH}" \
+        --tag "${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}:${ARCH}" \
         "${CI_PROJECT_DIR}"
-    - buildah push "${CI_REGISTRY_IMAGE}:${REGISTRY_PUSH_VERSION}-${ARCH}"
+    - buildah push "${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}:${ARCH}"
   only:
     - stable
     - develop
     - tags
     - merge_requests
 
-merge_image_manifests:
+create_image_manifest:
   stage: deploy
   needs:
     - job: build_image
       artifacts: false
     - job: get_image_tag
       artifacts: true
-  image:
-    name: mplatform/manifest-tool:alpine
-    entrypoint: [""]
+  image: quay.io/buildah/stable
+  variables:
+    STORAGE_DRIVER: vfs
+    BUILDAH_FORMAT: docker
+    BUILDAH_ISOLATION: chroot
+  before_script:
+    - buildah login -u "${CI_REGISTRY_USER}" --password ${CI_REGISTRY_PASSWORD} ${CI_REGISTRY}
   script:
-    - >-
-      manifest-tool \
-        --username=${CI_REGISTRY_USER} \
-        --password=${CI_REGISTRY_PASSWORD} \
-        push from-args \
-        --platforms linux/amd64,linux/arm64 \
-        --tags ${REGISTRY_PUSH_VERSION} \
-        --template ${CI_REGISTRY_IMAGE}:${REGISTRY_PUSH_VERSION}-ARCH \
-        --target ${CI_REGISTRY_IMAGE}:${REGISTRY_PUSH_TAG}
+    - buildah manifest create ${CI_REGISTRY_IMAGE}:${REGISTRY_PUSH_TAG}
+    - buildah manifest add ${CI_REGISTRY_IMAGE}:${REGISTRY_PUSH_TAG} docker://${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}:arm64
+    - buildah manifest add ${CI_REGISTRY_IMAGE}:${REGISTRY_PUSH_TAG} docker://${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}:amd64
+    - buildah manifest push --all ${CI_REGISTRY_IMAGE}:${REGISTRY_PUSH_TAG}
   only:
     - stable
     - develop
