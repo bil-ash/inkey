@@ -109,10 +109,10 @@ build_image:
   script:
     - >-
       buildah build \
-        --platform "linux/${ARCH}" \
-        -t "${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}-citest:${ARCH}" \
+        --arach ${ARCH} \
+        -t "${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}:${ARCH}" \
         "${CI_PROJECT_DIR}"
-    - buildah push "${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}-citest:${ARCH}"
+    - buildah push "${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}:${ARCH}"
   only:
     - stable
     - develop
@@ -134,12 +134,11 @@ create_image_manifest:
   before_script:
     - buildah login -u "${CI_REGISTRY_USER}" --password ${CI_REGISTRY_PASSWORD} ${CI_REGISTRY}
   script:
-    - buildah manifest create ${CI_REGISTRY_IMAGE}-citest:${REGISTRY_PUSH_TAG}
-    - buildah manifest add ${CI_REGISTRY_IMAGE}-citest:${REGISTRY_PUSH_TAG} docker://${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}-citest:arm64
-    - buildah manifest add ${CI_REGISTRY_IMAGE}-citest:${REGISTRY_PUSH_TAG} docker://${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}-citest:amd64
-    - buildah manifest push --all ${CI_REGISTRY_IMAGE}-citest:${REGISTRY_PUSH_TAG}
+    - buildah manifest create ${CI_REGISTRY_IMAGE}:${REGISTRY_PUSH_TAG}
+    - buildah manifest add ${CI_REGISTRY_IMAGE}:${REGISTRY_PUSH_TAG} docker://${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}:arm64
+    - buildah manifest add ${CI_REGISTRY_IMAGE}:${REGISTRY_PUSH_TAG} docker://${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}:amd64
+    - buildah manifest push --all ${CI_REGISTRY_IMAGE}:${REGISTRY_PUSH_TAG}
   only:
     - stable
     - develop
     - tags
-    - merge_requests
