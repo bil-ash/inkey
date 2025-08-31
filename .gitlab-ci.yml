@@ -111,7 +111,7 @@ build_image:
         --arch ${ARCH} \
         -t "${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}:${ARCH}" \
         "${CI_PROJECT_DIR}"
-    - buildah push "${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}:${ARCH}"
+    - buildah push docker://${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}:${ARCH}
   only:
     - stable
     - develop
@@ -135,7 +135,7 @@ create_image_manifest:
     - buildah manifest create ${CI_REGISTRY_IMAGE}:${REGISTRY_PUSH_TAG}
     - buildah manifest add ${CI_REGISTRY_IMAGE}:${REGISTRY_PUSH_TAG} docker://${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}:arm64
     - buildah manifest add ${CI_REGISTRY_IMAGE}:${REGISTRY_PUSH_TAG} docker://${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}:amd64
-    - buildah manifest push --all ${CI_REGISTRY_IMAGE}:${REGISTRY_PUSH_TAG}
+    - buildah manifest push --all docker://${CI_REGISTRY_IMAGE}:${REGISTRY_PUSH_TAG}
   only:
     - stable
     - develop
