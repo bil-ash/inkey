@@ -142,4 +142,4 @@ create_image_manifest:
     - stable
     - develop
     - tags
-    - merge_request
+    - merge_requests
