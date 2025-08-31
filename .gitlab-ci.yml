@@ -104,9 +104,8 @@ build_image:
     STORAGE_DRIVER: vfs
     BUILDAH_FORMAT: docker
     BUILDAH_ISOLATION: chroot
-  before_script:
-    - buildah login -u "${CI_REGISTRY_USER}" --password ${CI_REGISTRY_PASSWORD} ${CI_REGISTRY}
   script:
+    - buildah login --username "${CI_REGISTRY_USER}" --password "${CI_REGISTRY_PASSWORD}" ${CI_REGISTRY}
     - >-
       buildah build \
         --arch ${ARCH} \
@@ -131,9 +130,8 @@ create_image_manifest:
     STORAGE_DRIVER: vfs
     BUILDAH_FORMAT: docker
     BUILDAH_ISOLATION: chroot
-  before_script:
-    - buildah login -u "${CI_REGISTRY_USER}" --password ${CI_REGISTRY_PASSWORD} ${CI_REGISTRY}
   script:
+    - buildah login --username "${CI_REGISTRY_USER}" --password "${CI_REGISTRY_PASSWORD}" ${CI_REGISTRY}
     - buildah manifest create ${CI_REGISTRY_IMAGE}:${REGISTRY_PUSH_TAG}
     - buildah manifest add ${CI_REGISTRY_IMAGE}:${REGISTRY_PUSH_TAG} docker://${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}:arm64
     - buildah manifest add ${CI_REGISTRY_IMAGE}:${REGISTRY_PUSH_TAG} docker://${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}:amd64
