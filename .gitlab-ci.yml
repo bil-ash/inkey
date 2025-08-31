@@ -105,12 +105,12 @@ build_image:
     BUILDAH_FORMAT: docker
     BUILDAH_ISOLATION: chroot
   before_script:
-    - buildah login -u "${CI_REGISTRY_USER}" --password ${CI_REGISTRY_PASSWORD} ${CI_REGISTRY}
+    - echo "$CI_REGISTRY_PASSWORD" | buildah login -u "$CI_REGISTRY_USER" --password-stdin $CI_REGISTRY
   script:
     - >-
       buildah build \
         --platform "linux/${ARCH}" \
-        --tag "${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}:${ARCH}" \
+        -t "${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}:${ARCH}" \
         "${CI_PROJECT_DIR}"
     - buildah push "${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}:${ARCH}"
   only:
@@ -132,7 +132,7 @@ create_image_manifest:
     BUILDAH_FORMAT: docker
     BUILDAH_ISOLATION: chroot
   before_script:
-    - buildah login -u "${CI_REGISTRY_USER}" --password ${CI_REGISTRY_PASSWORD} ${CI_REGISTRY}
+    - echo "$CI_REGISTRY_PASSWORD" | buildah login -u "$CI_REGISTRY_USER" --password-stdin $CI_REGISTRY
   script:
     - buildah manifest create ${CI_REGISTRY_IMAGE}:${REGISTRY_PUSH_TAG}
     - buildah manifest add ${CI_REGISTRY_IMAGE}:${REGISTRY_PUSH_TAG} docker://${CI_REGISTRY_IMAGE}-${REGISTRY_PUSH_VERSION}:arm64
